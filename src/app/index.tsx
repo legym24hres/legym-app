@@ -231,6 +231,7 @@ type AdaptInfo = { idx: number; original: Day; text: string };
 const GOALS = ['Prendre du muscle', 'Devenir plus fort', 'Perdre du gras', 'Sèche de compétition', 'Endurance musculaire', 'Remise en forme', 'Puissance'];
 const DAYS = ['2', '3', '4', '5', '6', '7'];
 const GEAR = ['Gym complet', 'Haltères seulement', 'Poids du corps'];
+const EQPREFS = ['Équilibré', "Machines d'abord", "Poids libres d'abord"];
 const LEVELS = ['Débutant', 'Intermédiaire', 'Avancé'];
 const PICKER_MUSCLES = [
   'chest', 'lats', 'middle back', 'shoulders', 'biceps', 'triceps', 'quadriceps', 'hamstrings',
@@ -702,8 +703,10 @@ function mergeLibrary(db: Exercise[]): Exercise[] {
     });
   }
   // Dans un gym: pas de natation, de vélo ou de course dehors, de ski, de kayak, etc.
-  const NOT_GYM = /swim|outdoor|trail|hik|kayak|canoe|paddl|surf|snowshoe|sail|rock climb|skiing|cross.?country|skating|^bicycling$|^jogging$|^running$|^walking$/i;
-  return [...db, ...extra].filter((e) => e.category !== 'cardio' || !NOT_GYM.test(e.name.trim()));
+  const NOT_GYM = /swim|water|aqua|pool|boat|outdoor|trail|hik|kayak|canoe|paddl|surf|snowshoe|sail|rock climb|skiing|cross.?country|skating|^bicycling$|^jogging$|^running$|^walking$/i;
+  return [...db, ...extra]
+    .filter((e) => !/water|aqua|swim|\bpool\b|\bboat\b|kayak|canoe|paddl|surf/i.test(e.name || ''))
+    .filter((e) => e.category !== 'cardio' || !NOT_GYM.test(e.name.trim()));
 }
 
 // ---------- Moteur de génération de programme ----------
@@ -804,21 +807,13 @@ const T_CORE: DayTemplate = {
 
 const SPLITS: Record<number, DayTemplate[][]> = {
   2: [[T_FULL, T_FULL], [T_UPPER, T_LOWER]],
-  3: [[T_PUSH, T_PULL, T_LEGS], [T_UPPER, T_LOWER, T_FULL], [T_FULL, T_FULL, T_FULL]],
-  4: [
-    [T_UPPER, T_LOWER, T_UPPER, T_LOWER],
-    [T_PUSH, T_PULL, T_LEGS, T_UPPER],
-    [T_CHEST, T_BACK, T_LEGS, T_SHOULDERS],
-  ],
+  3: [[T_UPPER, T_LOWER, T_FULL], [T_FULL, T_FULL, T_FULL]],
+  4: [[T_UPPER, T_LOWER, T_UPPER, T_LOWER]],
   5: [
     [T_PUSH, T_PULL, T_LEGS, T_UPPER, T_LOWER],
-    [T_CHEST, T_BACK, T_LEGS, T_SHOULDERS, T_ARMS],
     [T_UPPER, T_LOWER, T_PUSH, T_PULL, T_LEGS],
   ],
-  6: [
-    [T_PUSH, T_PULL, T_LEGS, T_PUSH, T_PULL, T_LEGS],
-    [T_CHEST, T_BACK, T_LEGS, T_SHOULDERS, T_ARMS, T_LOWER],
-  ],
+  6: [[T_PUSH, T_PULL, T_LEGS, T_PUSH, T_PULL, T_LEGS]],
   7: [
     [T_PUSH, T_PULL, T_LEGS, T_PUSH, T_PULL, T_LEGS, T_CORE],
     [T_UPPER, T_LOWER, T_PUSH, T_PULL, T_LEGS, T_ARMS, T_CORE],
@@ -854,12 +849,24 @@ function matchMech(e: Exercise, mech: Mech) {
 }
 
 // Candidats d'un emplacement: mélangés, en évitant ce qui a déjà été proposé ou utilisé récemment
+function prefOk(e: Exercise, pref: string) {
+  const mc = e.equipment === 'machine' || e.equipment === 'cable';
+  if (pref === EQPREFS[1]) return mc;
+  if (pref === EQPREFS[2]) return !mc;
+  return true;
+}
+
 function slotCandidates(
-  pool: Exercise[], slot: SlotDef, avoid: Set<string>, recent: Set<string>, max = 12
+  pool: Exercise[], slot: SlotDef, avoid: Set<string>, recent: Set<string>, max = 12, pref = ''
 ): Exercise[] {
   const base = pool.filter((e) => slot.muscles.includes(e.primaryMuscles[0] ?? ''));
   const typed = base.filter((e) => matchMech(e, slot.mech));
-  const list = typed.length >= 3 ? typed : base;
+  let list = typed.length >= 3 ? typed : base;
+  if (pref && pref !== EQPREFS[0]) {
+    const pl = list.filter((e) => prefOk(e, pref));
+    if (pl.length >= 3) list = pl;
+    else { const pb = base.filter((e) => prefOk(e, pref)); if (pb.length >= 3) list = pb; }
+  }
   let fresh = list.filter((e) => !avoid.has(e.id) && !recent.has(e.id));
   if (fresh.length < 4) fresh = list.filter((e) => !avoid.has(e.id));
   if (fresh.length < 3) fresh = list;
@@ -902,8 +909,8 @@ function schemeFor(goal: string, role: Role, first: boolean, level: string, vari
     else if (role === 'accessory') { sets = 3; reps = '6-8'; rest = 90; }
     else { sets = 3; reps = '8-10'; rest = 60; }
   } else {
-    if (role === 'compound') { sets = first ? 4 : 3; reps = first ? '6-10' : '8-12'; rest = first ? 120 : 90; }
-    else if (role === 'accessory') { sets = 3; reps = '10-12'; rest = 75; }
+    if (role === 'compound') { sets = first ? 4 : 3; reps = first ? '6-10' : '8-12'; rest = first ? 150 : 120; }
+    else if (role === 'accessory') { sets = 3; reps = '10-12'; rest = 90; }
     else { sets = 3; reps = '12-15'; rest = 60; }
   }
   if (level === 'Débutant') sets = Math.max(2, sets - 1);
@@ -969,7 +976,7 @@ function cardioMinutes(minutes: number, goal: string, light?: boolean) {
 
 function buildProgramSkeleton(
   templates: DayTemplate[], pool: Exercise[], cardioPool: Exercise[],
-  minutes: number, goal: string, level: string, recent: Set<string>
+  minutes: number, goal: string, level: string, recent: Set<string>, pref = ''
 ): DaySkeleton[] {
   const seenCount: Record<string, number> = {};
   const totalCount: Record<string, number> = {};
@@ -1012,7 +1019,7 @@ function buildProgramSkeleton(
     }
 
     for (const sp of chosen) {
-      sp.cands = slotCandidates(pool, sp.slot, avoid, recent);
+      sp.cands = slotCandidates(pool, sp.slot, avoid, recent, 12, pref);
       sp.cands.forEach((e) => avoid.add(e.id));
     }
 
@@ -1027,7 +1034,7 @@ function buildProgramSkeleton(
 }
 
 function buildPicksPrompt(
-  sk: DaySkeleton[], goal: string, level: string, gear: string, minutes: number, style: string
+  sk: DaySkeleton[], goal: string, level: string, gear: string, minutes: number, style: string, pref = ''
 ) {
   const body = sk
     .map((d, di) => {
@@ -1048,7 +1055,7 @@ Profil : objectif "${goal}", niveau ${level}, matériel "${gear}", séances de $
 Consignes de créativité et de qualité :
 - ${style}
 - Ne choisis JAMAIS deux fois le même exercice dans tout le programme.
-- Varie les angles, les prises et les types de matériel (barre, haltères, câbles, machines), et inclus du travail unilatéral quand c'est pertinent.
+- Varie les angles, les prises et les types de matériel (barre, haltères, câbles, machines), et inclus du travail unilatéral quand c'est pertinent.${pref === EQPREFS[1] ? "\n- PRIORITÉ DE L'UTILISATEUR : privilégie les machines et les câbles chaque fois que c'est possible." : pref === EQPREFS[2] ? "\n- PRIORITÉ DE L'UTILISATEUR : privilégie les poids libres (barre, haltères) plutôt que les machines." : ''}
 - Dans une même journée, évite deux exercices presque identiques.
 - Respecte le niveau : pas de mouvements trop techniques pour un débutant.
 Réponds UNIQUEMENT en JSON valide, sans texte autour : {"days":[{"picks":[0,3,1]}]}
@@ -1354,6 +1361,82 @@ function normalizeHistory(raw: any): History {
 function tempoFor(item: Item) {
   return item.tempo ?? (item.ex.mechanic === 'compound' ? '3-1-1' : '2-1-2');
 }
+
+/*EXSEARCH-START*/
+function exNorm(t: any): string {return String(t||'').toLowerCase().replace(/œ/g,'oe').replace(/æ/g,'ae').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();}
+var EX_STOP: any={de:1,du:1,des:1,la:1,le:1,les:1,au:1,aux:1,a:1,en:1,sur:1,d:1,l:1,un:1,une:1,the:1,of:1,with:1,and:1,et:1,avec:1,pour:1,ou:1,or:1,to:1,on:1};
+function exStem(w: string): string {if(w.length>3)w=w.replace(/s$/,'');if(w.length>4)w=w.replace(/e$/,'');return w;}
+function exWords(t: any): string[] {return exNorm(t).split(' ').filter(function(w: string){return !!w&&!EX_STOP[w]}).map(exStem);}
+var EX_GROUPS_RAW: string[]=[
+// équipement
+'barre|barbell|bar|barre olympique','haltere|dumbbell|db','cable|poulie|pulley|cable crossover','machine|appareil|levier|lever|selectorized','kettlebell|kb|boulet|kettle bell','banc|bench','smith|machine smith|barre guidee|multipower','elastique|bande elastique|bande|band|resistance band|resistance','poids du corps|bodyweight|body only|sans equipement','barre ez|ez bar|ez|barre courbee|e z bar','trap bar|hex bar|barre hexagonale|barre trap','swiss ball|ballon suisse|ballon|exercise ball|stability ball|gym ball','medecine ball|med ball|ballon lourd|ballon lest','roue abdominale|ab wheel|ab roller|roulette abdominale|rouleau abdominal|rollout|roll out','trx|suspension|sangles','landmine|barre en landmine|landmine press','traineau|sled|prowler|sled push|poussee de traineau',
+// pectoraux / poussée
+'developpe couche|bench press|barbell bench press|press couche|developpe au banc','developpe|press|presse','developpe incline|incline press|incline bench press|press incline','incline|inclined|inclinee|inclinaison','decline|declined|declinee','developpe militaire|military press|overhead press|shoulder press|developpe epaules|developpe au dessus de la tete|press militaire|developpe assis epaules','developpe arnold|arnold press|arnold','ecarte|ecartes|fly|flye|flyes|ecarte couche|chest fly|ecarte haltere|ecarter','pec deck|butterfly|papillon|machine papillon|contractor|pec fly machine','crossover|cable crossover|vis a vis|poulie vis a vis|ecarte poulie|ecarte aux poulies|croise','pompe|pompes|push up|pushup|push ups|flexion au sol|flexions au sol|flexions de bras au sol','dips|dip|barres paralleles|dips triceps|extension bras barres paralleles|chest dip','dips sur banc|bench dip|dip sur banc|dips banc','pullover|pull over|pull-over|pullover haltere|pullover poulie',
+// dos / tirage
+'tirage horizontal|seated row|seated cable row|rowing assis|tirage assis|tirage poulie basse|low row|rowing poulie','tirage vertical|lat pulldown|tirage poitrine|tirage nuque|tirage dos|tirage haut|pulldown|pull down|tirage a la poitrine|tirage avant','traction|tractions|pull up|pullup|pull ups|chin up|chinup|chin ups|traction pronation|traction supination|traction prise inversee','rowing penche|bent over row|tirage buste penche|rowing barre|rowing buste penche|barbell row|row penche','rowing|row|rameur|rame','tirage|pull|pulls','face pull|facepull|tirage visage|tirage au visage|tirage a la face','t bar row|rowing t|rowing barre t|t bar|tbar','tirage menton|upright row|rowing menton|rowing vertical|tirage vertical menton','tirage bras tendus|straight arm pulldown|pull over poulie|tirage a bras tendus|bras tendus','haussement epaules|haussements epaules|shrug|shrugs|haussements|trapeze|trapezes|traps|trap','hyperextension|back extension|extension lombaire|extensions lombaires|chaise romaine|banc a lombaires|45 degree back extension|45 degrees back extension|hyper|extension du dos','superman|superman dos|extension dorsale','good morning|bonjour|good-morning|bonne matinee',
+// jambes
+'squat|squats|flexion de genoux|flexions genoux|genuflexion|flexion de jambes avec barre|squat barre|back squat','squat avant|front squat|squat devant','goblet squat|squat gobelet|squat goblet|goblet','hack squat|squat hack|hack','squat bulgare|bulgarian split squat|fente bulgare|split squat bulgare|squat unilateral bulgare','fente statique|split squat|squat divise','fente|fentes|lunge|lunges','fente marchee|fentes marchees|walking lunge|fentes avant marchees|fentes en marchant|fente en marchant','fente arriere|reverse lunge|fentes arriere','montee sur banc|montee de banc|step up|step-up|montee de marche|montee sur marche|montees sur banc','leg press|presse a cuisses|presse a jambes|presse inclinee|presse horizontale|presse cuisses|presse jambes|presse','souleve de terre roumain|romanian deadlift|rdl|souleve de terre jambes tendues|stiff leg deadlift|stiff legged deadlift|jambes tendues|souleve de terre jambes raides|souleve roumain|stiff','souleve de terre sumo|sumo deadlift|sumo','souleve de terre|deadlift|deadlifts|souleve','hip thrust|poussee de hanches|pont fessier|glute bridge|pont|releve de bassin|releves de bassin|poussee de bassin','kickback|kick back|donkey kick|extension de hanche|coup de pied arriere|jambe arriere|extension hanche poulie|glute kickback','abduction|abducteurs|abductor|abducteur|ecarteur','adduction|adducteurs|adductor|adducteur','extension des jambes|leg extension|extension jambes|extension quadriceps|extension de jambe|extension quadri|extensions jambes','flexion des jambes|leg curl|curl ischio|curl jambes|curl ischio jambiers|hamstring curl|flexion jambes|flexions des jambes|curl cuisses|lying leg curl|seated leg curl|curl a jambes','releve ischio|glute ham raise|ghr|glute-ham raise|extension ischio jambier','extension des mollets|calf raise|elevation des mollets|elevations mollets|mollets debout|mollets assis|extension mollets|standing calf raise|seated calf raise|releve de mollets|releves de mollets|calf|mollets presse','balancement|swing|swing kettlebell|kettlebell swing|balancement kettlebell|balancier',
+// bras
+'curl|curls|flexion des bras|flexion biceps|biceps curl|flexion de bras|curl biceps|flexions biceps','curl marteau|hammer curl|marteau|hammer|curl neutre','curl pupitre|preacher curl|pupitre|larry scott|scott curl|curl scott|curl au pupitre','curl concentre|concentration curl|concentration|curl concentration','curl incline|incline curl|incline dumbbell curl|curl banc incline','curl inverse|reverse curl|curl prise inversee|curl pronation|reverse grip curl','curl poignets|wrist curl|flexion poignets|curl de poignet|flexions des poignets|flexion de poignet','extension poignets|reverse wrist curl|extension de poignet|extensions des poignets','curl araignee|spider curl|araignee','curl zottman|zottman','curl traine|drag curl|curl en trainant','barre au front|skull crusher|skullcrusher|skull crushers|extension triceps couche|extension couchee|lying triceps extension|french press|casse crane|casse-crane|barre front|extensions couchees|extension triceps allonge','extension triceps poulie|pushdown|push down|extension poulie haute|triceps poulie|pressdown|tricep pushdown|triceps pushdown|poussee poulie haute|extension a la poulie haute|extension a la corde','extension triceps au dessus de la tete|overhead triceps extension|extension nuque|extension derriere la tete|french curl|extension triceps nuque|overhead extension|triceps overhead','triceps kickback|extension triceps buste penche|kickback triceps|extension triceps penche','developpe couche prise serree|close grip bench press|prise serree|close grip|developpe serre|close-grip','extension|extensions',
+// épaules
+'elevation laterale|lateral raise|elevations laterales|ecarte lateral|side raise|side lateral raise|ecartes lateraux|elevation sur le cote|elevations sur les cotes|raise lateral','elevation frontale|front raise|elevations frontales|elevation avant|elevation devant','oiseau|rear delt|reverse fly|reverse flye|bent over lateral raise|elevation laterale buste penche|ecarte inverse|oiseau halteres|rear lateral raise|elevation arriere|ecarte arriere|rear delt fly|ecartes inverses','elevation|elevations|raise|raises|releve|releves',
+// abdos
+'crunch|crunchs|crunches|redressement|redressements|ab crunch|enroulement|enroulements|crunch abdominal','sit up|situp|sit-up|sit ups|redressement assis|redressements assis|redressements assis abdominaux','releve de jambes|leg raise|releves de jambes|releve de genoux|knee raise|hanging leg raise|releves de jambes suspendu|releve de jambe|leg raises|releve de jambes suspendu|releve jambes','planche laterale|side plank|gainage lateral|planche cote','planche|plank|gainage|gainage ventral|planche abdominale','rotation russe|russian twist|twist russe|torsion russe|rotations russes|russian twists','crunch velo|bicycle crunch|velo abdominal|bicyclette abdominale|bicycle','grimpeur|mountain climber|grimpeurs|mountain climbers|escaladeur','bucheron|wood chop|woodchop|coupe de bois|cable chop|chop|bûcheron|woodchopper','abdominaux|abdos|abs|abdominals|abdominal|ventre|ceinture abdominale|core|gainage abdominal',
+// cardio
+'course|course a pied|courir|running|run|jogging|jog|trot|jogging treadmill','tapis roulant|treadmill|tapis|marche sur tapis|tapis de course','velo stationnaire|stationary bike|exercise bike|velo|bike|bicycle|cyclisme|bicyclette|spinning|cycle|upright bike|recumbent bike|velo couche','elliptique|elliptical|ellipse|elliptical trainer|cross trainer|velo elliptique','escalier|stairmaster|stepper|stair climber|escaliers|step mill|stair','corde a sauter|jump rope|skipping|rope jumping|sauts a la corde|sauter a la corde','rameur|rowing machine|erg|ergometre|rower|machine a ramer|ergometre a ramer','jumping jack|jumping jacks|sauts etoile|jacks|saut etoile|sauts de grenouille','marche|walk|walking|marche rapide|marche en cote','saut sur boite|box jump|saut sur box|sauts sur caisse|sauts sur boite|box jumps|saut sur caisse','cordes ondulatoires|battle rope|corde ondulatoire|battle ropes|cordes de combat','marche du fermier|farmer walk|farmers walk|farmer s walk|promenade du fermier|farmer|marche fermier|farmer carry','releve turc|turkish get up|get up|turkish getup|getup','burpee|burpees|burpie','marche de l ours|bear crawl|marche ours|ramper|crawl','suspension a la barre|dead hang|hang|suspendu|suspendue|hanging|suspension barre',
+// muscles
+'pectoraux|chest|pecs|poitrine|pectoral|pectoraux|pec','dos|back|dorsaux|grand dorsal|lats|latissimus|dorsal|lat|grands dorsaux','epaule|epaules|shoulder|shoulders|deltoide|deltoides|delts|deltoid|delt|deltoides anterieurs|deltoides lateraux','biceps|bicep|biceps brachial','triceps|tricep','quadriceps|quads|cuisses|cuisse|quadri|quad|devant de cuisse|devant des cuisses','ischio jambiers|hamstrings|ischio|ischios|arriere de cuisse|arrieres de cuisses|hamstring|ischio-jambiers|ischiojambiers','fessiers|glutes|fessier|fesses|gluteus|glute|grand fessier|fesse','avant bras|forearms|forearm|avant-bras|avantbras','mollets|calves|mollet|calf','cou|neck|nuque|cervicales','bas du dos|lower back|lombaires|lombaire|lombes|bas dos|zone lombaire','milieu du dos|middle back|haut du dos|rhomboides|upper back|dos moyen|milieu dos','trapezes|traps|trapeze|trapezius|trap','hanche|hanches|hip|hips|flechisseurs de hanche|hip flexor',
+// positions / prises
+'inverse|reverse|inversee|prise inversee|supination|underhand|reverse grip','large|wide|prise large|wide grip|ecartee','serree|narrow|close|etroit|prise etroite|close grip|prise serree','un bras|single arm|one arm|unilateral|a un bras|unilaterale|1 bras|un seul bras|unilatéral','une jambe|single leg|one leg|a une jambe|une seule jambe|1 jambe|unilateral leg','alterne|alternating|alternate|alternes|alternatif|alterné|en alternance|alternees','assis|seated|assise|assis sur banc|sitting','debout|standing|stand|en position debout','couche|lying|allonge|couchee|supine|allongee|allonges','a genoux|kneeling|genoux|sur les genoux|agenouille','penche|bent over|buste penche|penchee|inclinaison buste|bent|buste incline','derriere la nuque|behind the neck|derriere la tete|nuque|behind neck','prise neutre|neutral grip|neutre|marteau','prise pronation|pronation|overhand|prise normale|pronated','explosif|explosive|power|puissance','pause|pausee|avec arret|arret|paused|isometrique|isometric|isometrique|tenue','poids de corps|bodyweight|sans poids'
+];
+var EX_GROUPS: string[][]=(function(){var out: string[][]=[];EX_GROUPS_RAW.forEach(function(g){var arr: string[]=[];g.split('|').forEach(function(m){var k=exWords(m).join(' ');if(k&&arr.indexOf(k)<0)arr.push(k)});if(arr.length>1)out.push(arr)});return out;})();
+var EX_CACHE: any=(typeof WeakMap!=='undefined')?new WeakMap():null;
+function exHay(x: any): any {var h: any=EX_CACHE&&EX_CACHE.get(x);if(h)return h;var parts=[x.name,(x.primaryMuscles||[]).join(' '),(x.secondaryMuscles||[]).join(' '),x.equipment||'',x.category||'',x.aliases||'',x.name_fr||''].join(' ');var w=exWords(parts);h={s:' '+w.join(' ')+' ',w:w,n:exNorm(x.name)};if(EX_CACHE)EX_CACHE.set(x,h);return h;}
+function exAlts(raw: any): any {
+  var base=exWords(raw);if(!base.length)return {base:[],alts:[]};
+  var seen: any={},alts: string[]=[],start=' '+base.join(' ')+' ';seen[start]=1;alts.push(start);
+  for(var pass=0;pass<2;pass++){
+    var cur=alts.slice();
+    for(var i=0;i<cur.length&&alts.length<80;i++){
+      var s=cur[i];
+      for(var g=0;g<EX_GROUPS.length;g++){
+        var G=EX_GROUPS[g];
+        for(var a=0;a<G.length;a++){
+          var p=' '+G[a]+' ';
+          if(s.indexOf(p)<0)continue;
+          for(var b=0;b<G.length;b++){
+            if(b===a)continue;
+            var r=s.split(p).join(' '+G[b]+' ');
+            if(!seen[r]&&alts.length<80){seen[r]=1;alts.push(r)}
+          }
+        }
+      }
+    }
+  }
+  return {base:base,alts:alts};
+}
+function exLev(a: string,b: string,max: number): number {if(Math.abs(a.length-b.length)>max)return max+1;var p: number[]=[],i: number,j: number;for(j=0;j<=b.length;j++)p[j]=j;for(i=1;i<=a.length;i++){var c: number[]=[i],mn=i;for(j=1;j<=b.length;j++){c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));if(c[j]<mn)mn=c[j]}if(mn>max)return max+1;p=c}return p[b.length];}
+function exSearch(arr: any[],raw: any): any[] {
+  var q=exAlts(raw);if(!q.base.length)return arr;
+  var altTok=q.alts.map(function(s: string){return s.trim().split(' ').filter(Boolean)});
+  var res: any[]=[];
+  for(var i=0;i<arr.length;i++){
+    var x=arr[i],h=exHay(x),best=-1;
+    for(var a=0;a<altTok.length&&best<0;a++){var T=altTok[a],ok=true;for(var t=0;t<T.length;t++){if(h.s.indexOf(T[t])<0){ok=false;break}}if(ok)best=a===0?(h.n.indexOf(exNorm(raw))>=0?0:1):2;}
+    if(best>=0)res.push([best,i,x]);
+  }
+  if(!res.length){
+    var T0=q.base;
+    for(var j=0;j<arr.length;j++){var y=arr[j],hy=exHay(y),ok2=true;
+      for(var u=0;u<T0.length&&ok2;u++){var tk=T0[u],found=hy.s.indexOf(tk)>=0;
+        if(!found&&tk.length>=4){var mx=tk.length>=8?2:1;for(var w=0;w<hy.w.length;w++){var hw=hy.w[w];if(hw.length>=3&&(exLev(tk,hw,mx)<=mx||(hw.length>tk.length&&exLev(tk,hw.slice(0,tk.length),mx)<=mx))){found=true;break}}}
+        if(!found)ok2=false}
+      if(ok2)res.push([3,j,y]);}
+  }
+  res.sort(function(a: any,b: any){return a[0]-b[0]||a[1]-b[1]});
+  return res.map(function(r: any){return r[2]});
+}
+/*EXSEARCH-END*/
 
 // Le titre d'une vidéo correspond-il à l'exercice cherché ?
 function titleMatches(title: string, name: string) {
@@ -1661,6 +1744,7 @@ function AppMain() {
   const [goal, setGoal] = useState(GOALS[0]);
   const [days, setDays] = useState('3');
   const [gear, setGear] = useState(GEAR[0]);
+  const [eqPref, setEqPref] = useState(EQPREFS[0]);
   const [level, setLevel] = useState(LEVELS[0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1856,6 +1940,7 @@ function AppMain() {
             if (GOALS.includes(s.goal)) setGoal(s.goal);
             if (DAYS.includes(s.days)) setDays(s.days);
             if (GEAR.includes(s.gear)) setGear(s.gear);
+            if (EQPREFS.includes(s.eqPref)) setEqPref(s.eqPref);
             if (LEVELS.includes(s.level)) setLevel(s.level);
             if (typeof s.minutes === 'number' && s.minutes >= 20 && s.minutes <= 240) setMinutes(s.minutes);
             if (typeof s.nextIdx === 'number' && s.nextIdx >= 0) {
@@ -1971,9 +2056,9 @@ function AppMain() {
     if (!ready) return;
     AsyncStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ voiceOn, goal, days, gear, level, minutes, nextIdx })
+      JSON.stringify({ voiceOn, goal, days, gear, eqPref, level, minutes, nextIdx })
     ).catch(() => {});
-  }, [voiceOn, goal, days, gear, level, minutes, nextIdx, ready]);
+  }, [voiceOn, goal, days, gear, eqPref, level, minutes, nextIdx, ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -2140,14 +2225,15 @@ function AppMain() {
       const nDays = parseInt(days, 10) || 3;
       const templates = chooseSplit(nDays);
       const recent = new Set<string>(recentIds);
-      const skeleton = buildProgramSkeleton(templates, pool, cardioPool, minutes, goal, level, recent);
+      const pref = gear === GEAR[0] ? eqPref : EQPREFS[0];
+      const skeleton = buildProgramSkeleton(templates, pool, cardioPool, minutes, goal, level, recent, pref);
 
       // L'IA choisit les exercices parmi les candidats; sinon, plan B: choix mélangé de l'app
       let picks: any = null;
       try {
         const style = STYLE_HINTS[Math.floor(Math.random() * STYLE_HINTS.length)];
         picks = await callGemini(
-          buildPicksPrompt(skeleton, goal, level, gear, minutes, style), 2, 1.0
+          buildPicksPrompt(skeleton, goal, level, gear, minutes, style, pref), 2, 1.0
         );
       } catch {
         picks = null;
@@ -4140,16 +4226,12 @@ Réponds UNIQUEMENT en JSON valide : {"meals":[{"name":"Déjeuner","time":"7 h 3
     let results: Exercise[];
     if (cardioMode) {
       const pool = all.filter((e) => e.category === 'cardio');
-      results = (q ? pool.filter((e) => e.name.toLowerCase().includes(q)) : pool).sort(byName);
+      results = (q ? exSearch(pool, query) : pool).sort(byName);
     } else {
       const strength = all.filter((e) => e.category === 'strength');
       if (q || pickerMuscle) {
-        results = strength
-          .filter(
-            (e) =>
-              (!q || e.name.toLowerCase().includes(q)) &&
-              (!pickerMuscle || (e.primaryMuscles[0] ?? '') === pickerMuscle)
-          )
+        results = (q ? exSearch(strength, query) : strength)
+          .filter((e) => !pickerMuscle || (e.primaryMuscles[0] ?? '') === pickerMuscle)
           .sort(byName);
       } else if (manual) {
         results = strength.slice().sort(byName);
@@ -5873,6 +5955,7 @@ if (screen === 'exercise' && current) {
       <Dropdown label="Objectif" options={GOALS} value={goal} onChange={setGoal} />
       <Choice label="Jours par semaine" options={DAYS} value={days} onChange={setDays} />
       <Choice label="Matériel" options={GEAR} value={gear} onChange={setGear} />
+      {gear === GEAR[0] ? <Choice label="Priorité du programme" options={EQPREFS} value={eqPref} onChange={setEqPref} /> : null}
       <Choice label="Niveau" options={LEVELS} value={level} onChange={setLevel} />
       <Choice
         label="Durée de la séance"
