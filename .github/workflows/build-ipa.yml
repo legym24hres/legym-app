@@ -33,7 +33,15 @@ jobs:
       - run: cd ios && pod install
       - name: Build Unsigned App
         run: |
-          xcodebuild -workspace ios/*.xcworkspace -scheme $(basename ios/*.xcworkspace .xcworkspace) -configuration Release -sdk iphoneos CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO -derivedDataPath build
+          set -o pipefail
+          xcodebuild -workspace ios/*.xcworkspace -scheme $(basename ios/*.xcworkspace .xcworkspace) -configuration Release -sdk iphoneos CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO -derivedDataPath build 2>&1 | tee build.log
+      - name: Resume des erreurs
+        if: failure()
+        run: |
+          echo '===== VRAIES ERREURS ====='
+          grep -n -E ' error: |BUILD FAILED|The following build commands failed|Undefined symbol|ld: ' build.log | head -60
+          echo '===== CONTEXTE ====='
+          grep -n -B3 -A12 -E ' error: ' build.log | head -120
       - name: Package IPA
         run: |
           mkdir -p Payload
