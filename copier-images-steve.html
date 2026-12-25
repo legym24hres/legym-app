@@ -1,0 +1,30 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Images vers les programmes de Steve</title>
+<style>body{font-family:system-ui;max-width:560px;margin:24px auto;padding:0 14px}input,button{display:block;width:100%;padding:10px;margin:6px 0;font-size:16px;box-sizing:border-box}pre{white-space:pre-wrap;background:#eee;padding:10px;border-radius:8px}</style></head><body>
+<h2>Mettre les vidéos dans les programmes de Steve</h2>
+<p>Ajoute l'image de la bibliothèque aux exercices des programmes de Steve qui n'en ont pas (7 exercices). Une image déjà présente n'est jamais remplacée. Une copie de sauvegarde de ses programmes se télécharge d'abord sur ton PC.</p>
+<h3>Compte coach de Steve</h3><input id="e2" type="email" value="legym24hres@gmail.com"><input id="p2" type="password" placeholder="Mot de passe de Steve">
+<button id="go">Ajouter les vidéos</button><pre id="log"></pre>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),L=t=>{$('log').textContent+=t+'\n'};
+const IMAP={"preacher curl machine": "Machine_Preacher_Curls/0.jpg", "reverse pec deck": "Reverse_Machine_Flyes/0.jpg", "seated calf raise machine": "Seated_Calf_Raise/0.jpg", "side plank": "Side_Bridge/0.jpg", "smith machine incline pres": "Smith_Machine_Incline_Bench_Press/0.jpg", "sissy squat": "Weighted_Sissy_Squat/0.jpg", "tricep dip machine": "Dip_Machine/0.jpg"};
+const nrm=t=>String(t||'').toLowerCase().replace(/œ/g,'oe').replace(/æ/g,'ae').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const vlk=t=>nrm(t).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean).map(w=>w.replace(/s$/,'')).join(' ');
+$('go').onclick=async()=>{try{
+$('go').disabled=true;$('log').textContent='';
+const B=supabase.createClient('https://vdphwepkozlgipnywpms.supabase.co','sb_publishable_2YdiIK6FHOXY1bLdyBVuzg_0OhaoOdt');
+const r=await B.auth.signInWithPassword({email:$('e2').value.trim(),password:$('p2').value});if(r.error)throw new Error('Connexion Steve: '+r.error.message);
+L('Connecté.');
+const {data,error}=await B.from('programs').select('id,name,data');if(error)throw new Error(error.message);
+const blob=new Blob([JSON.stringify(data)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='sauvegarde-programmes-steve-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();
+L('Sauvegarde téléchargée ('+data.length+' programmes).');
+let nx=0,np=0;
+for(const p of data){let ch=false;const d=p.data;if(!d||!Array.isArray(d.days))continue;
+ for(const day of d.days)for(const x of day.exercises||[]){if(String(x.img||'').trim())continue;const i=IMAP[vlk(x.name)];if(i){x.img=i;ch=true;nx++}}
+ if(ch){const {error:e2}=await B.from('programs').update({data:d,updated_at:new Date().toISOString()}).eq('id',p.id);if(e2)throw new Error('écriture: '+e2.message);np++}}
+let nc=0;const {data:cu,error:ec}=await B.from('custom_exercises').select('id,name,image_url');if(ec)throw new Error('bibliothèque: '+ec.message);
+for(const c of cu||[]){if(String(c.image_url||'').trim())continue;const i=IMAP[vlk(c.name)];if(i){const {error:e3}=await B.from('custom_exercises').update({image_url:i}).eq('id',c.id);if(e3)throw new Error('bibliothèque écriture: '+e3.message);nc++}}
+L('Bibliothèque (Mes exercices): '+nc+' images ajoutées.');
+L('TERMINÉ. '+nx+' images ajoutées dans '+np+' programmes.');
+}catch(e){L('ERREUR: '+e.message)}finally{$('go').disabled=false}};
+</script></body></html>
